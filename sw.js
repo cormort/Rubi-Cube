@@ -1,5 +1,5 @@
 // 更新版本號即可讓所有使用者取得新版快取
-const VERSION = 'v15';
+const VERSION = 'v16';
 const CACHE = 'rubi-cube-' + VERSION;
 const ASSETS = [
   './', 'index.html', 'manifest.webmanifest',
@@ -15,8 +15,9 @@ self.addEventListener('install', e => {
 });
 
 self.addEventListener('activate', e => {
+  // 只刪自己的舊版：cormort.github.io 上的其他專案共用同一網域的快取空間
   e.waitUntil(caches.keys().then(keys =>
-    Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
+    Promise.all(keys.filter(k => k.startsWith('rubi-cube-') && k !== CACHE).map(k => caches.delete(k)))
   ).then(() => self.clients.claim()));
 });
 
