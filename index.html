@@ -1349,6 +1349,14 @@
 
   function enqueue(seq, options = { record: true, duration: 190 }) {
     if (!seq.length) return;
+    if (!options.fromRunner) {
+      endPeek();
+      // 解法播到一半被手動轉動：後續步驟已不適用，直接結束播放
+      if (runnerSession && runnerSession.cursor < runnerSession.moves.length) {
+        closeRunner();
+        toast('方塊已被轉動，解法播放結束');
+      }
+    }
     queue.push(...seq.map(item =>
       typeof item === 'object' ? { ...options, ...item } : { move: item, ...options }
     ));
@@ -1368,6 +1376,11 @@
     if (job.waitMs) {
       await new Promise(r => setTimeout(r, job.waitMs));
       return;
+    }
+    if (job.undo) {
+      // 執行到這裡才取最後一步，排在前面的轉動都已寫入 moveHistory
+      if (!moveHistory.length) return;
+      job.move = inverseMove(moveHistory.pop());
     }
     const { move, record } = job;
     const duration = job.duration / speedFactor;
@@ -1978,6 +1991,7 @@
   }
 
   $('toggleScheme').onclick = () => {
+    if (processing) { toast('請等待轉動完成'); return; }
     const next = currentSchemeKey === 'yellowBottom' ? 'whiteBottom' : 'yellowBottom';
     applyColorScheme(next);
     toast(`已切換為「${COLOR_SCHEMES[next].label}」配色`, 'ok');
@@ -2023,9 +2037,8 @@
   });
 
   $('undoBtn').addEventListener('click', () => {
-    if (!moveHistory.length) { toast('沒有可回退的操作'); return; }
-    const last = moveHistory.pop();
-    enqueue([inverseMove(last)], { record: false, duration: 150 });
+    if (!moveHistory.length && !processing) { toast('沒有可回退的操作'); return; }
+    enqueue([{ undo: true }], { record: false, duration: 150 });
   });
 
   // 鎖定狀態：只存一組，再鎖定會覆蓋；重設不會清掉。貼紙存面名，換配色後仍可還原
@@ -2229,6 +2242,7 @@
   }
 
   // OLL (完整 57 式) 與 PLL (完整 21 式) 公式庫
+  // 每式的 algs[0] 會與 AUF／下一式串接成一條公式，公式內的 x / y 轉體必須在結尾轉回來（見 tests/）
   const OLL_CASES = [
     { id: 'O1',  cat: 'dot',   title: 'O1 · 點形',               algs: ["(R U2 R') (R' F R F') U2 (R' F R F')"] },
     { id: 'O2',  cat: 'dot',   title: 'O2 · 點形',               algs: ["F (R U R' U') F' + f (R U R' U') f'"] },
@@ -2238,12 +2252,12 @@
     { id: 'O6',  cat: 'line',  title: 'O6 · 方形',               algs: ["r U2 (R' U' R U') r'", "L F2 R' F' R F' L'"] },
     { id: 'O7',  cat: 'fish',  title: 'O7 · 小閃電',             algs: ["r U R' U R U2 r'"] },
     { id: 'O8',  cat: 'fish',  title: 'O8 · 小閃電',             algs: ["r' U' R U' R' U2 r"] },
-    { id: 'O9',  cat: 'fish',  title: 'O9 · 魚形',               algs: ["R' U' R y (r U' r' U) r U r'"] },
+    { id: 'O9',  cat: 'fish',  title: 'O9 · 魚形',               algs: ["R' U' R y (r U' r' U) r U r' y'"] },
     { id: 'O10', cat: 'fish',  title: 'O10 · 魚形',              algs: ["(R U R' U) (R' F R F') R U2 R'"] },
     { id: 'O11', cat: 'fish',  title: 'O11 · 小閃電',            algs: ["r' (R2 U R' U) (R U2 R' U) M'"] },
     { id: 'O12', cat: 'fish',  title: 'O12 · 小閃電',            algs: ["M' R' U' R U' R' U2 R U' M"] },
     { id: 'O13', cat: 'fish',  title: 'O13 · 騎士',              algs: ["f (R U R2 U' R' U R U') f'"] },
-    { id: 'O14', cat: 'fish',  title: 'O14 · 騎士',              algs: ["l' U l (U l' U' l) y L U' L'"] },
+    { id: 'O14', cat: 'fish',  title: 'O14 · 騎士',              algs: ["l' U l (U l' U' l) y L U' L' y'"] },
     { id: 'O15', cat: 'fish',  title: 'O15 · 騎士',              algs: ["(r' U' r) (R' U' R U) (r' U r)", "L' B' L (R' U' R U) L' B L"] },
     { id: 'O16', cat: 'fish',  title: 'O16 · 騎士',              algs: ["(r U r') (R U R' U') (r U' r')"] },
     { id: 'O17', cat: 'dot',   title: 'O17 · 點形',              algs: ["(R U R' U) (R' F R F') U2 (R' F R F')", "f (R U R' U') f' U' (R U R' U') (R' F R F')"] },
@@ -2270,7 +2284,7 @@
     { id: 'O38', cat: 'tcpw',  title: 'O38 · W形',               algs: ["(L U L' U) (L U' L' U') (L' B L B')"] },
     { id: 'O39', cat: 'fish',  title: 'O39 · 大閃電',            algs: ["L F' (L' U' L U) F U' L'"] },
     { id: 'O40', cat: 'fish',  title: 'O40 · 大閃電',            algs: ["R' F (R U R' U') F' U R"] },
-    { id: 'O41', cat: 'fish',  title: 'O41 · 怪異形',            algs: ["R U' R' U2 R U y (R U' R' U') F'"] },
+    { id: 'O41', cat: 'fish',  title: 'O41 · 怪異形',            algs: ["R U' R' U2 R U y (R U' R' U') F' y'"] },
     { id: 'O42', cat: 'fish',  title: 'O42 · 怪異形',            algs: ["(R' U' R U' R' U2 R) F (R U R' U') F'"] },
     { id: 'O43', cat: 'tcpw',  title: 'O43 · P形',               algs: ["f' (L' U' L U) f"] },
     { id: 'O44', cat: 'tcpw',  title: 'O44 · P形',               algs: ["F (U R U' R') F'"] },
@@ -2294,9 +2308,9 @@
     { id: 'Ub', cat: 'edge',   title: 'Ub perm · 順時針三邊', algs: ["R2 U (R U R' U') R' U' R' U R'", "M2 U' M U2 M' U' M2", "F2 U M' U2 M U F2"] },
     { id: 'H',  cat: 'edge',   title: 'H perm · 對邊互換',    algs: ["M2 U M2 U2 M2 U M2"] },
     { id: 'Z',  cat: 'edge',   title: 'Z perm · 鄰邊互換',    algs: ["M2 U M2 U M' U2 M2 U2 M' U2"] },
-    { id: 'Aa', cat: 'corner', title: 'Aa perm · 順時針三角', algs: ["x (R' U R') D2 (R U' R') D2 R2"] },
-    { id: 'Ab', cat: 'corner', title: 'Ab perm · 逆時針三角', algs: ["x R2 D2 (R U R') D2 (R U' R)"] },
-    { id: 'E',  cat: 'corner', title: 'E perm · 兩組鄰角互換', algs: ["x' (R U' R') D (R U R') D' (R U R') D (R U' R') D'", "x' (R U' R') D (R U R') u2 (R' U R) D (R' U' R)"] },
+    { id: 'Aa', cat: 'corner', title: 'Aa perm · 順時針三角', algs: ["x (R' U R') D2 (R U' R') D2 R2 x'"] },
+    { id: 'Ab', cat: 'corner', title: 'Ab perm · 逆時針三角', algs: ["x R2 D2 (R U R') D2 (R U' R) x'"] },
+    { id: 'E',  cat: 'corner', title: 'E perm · 兩組鄰角互換', algs: ["x' (R U' R') D (R U R') D' (R U R') D (R U' R') D' x", "x' (R U' R') D (R U R') u2 (R' U R) D (R' U' R)"] },
     { id: 'T',  cat: 'adj',    title: 'T perm · 鄰角對邊',    algs: ["(R U R' U') (R' F) (R2 U' R') U' (R U R' F')"] },
     { id: 'Ja', cat: 'adj',    title: 'Ja perm · 鄰角鄰邊',   algs: ["R' U L' U2 R U' R' U2 R L U'"] },
     { id: 'Jb', cat: 'adj',    title: 'Jb perm · 鄰角鄰邊',   algs: ["(R U R' F') (R U R' U') R' F R2 U' R' U'"] },
@@ -2713,7 +2727,7 @@
           }
         }
       }
-    ]);
+    ], { fromRunner: true });
   }
 
   function startSolutionRunner(baseTitle, formula, moves, options = {}) {
@@ -2836,14 +2850,17 @@
     }
   });
 
-  $('runnerCloseBtn').addEventListener('click', e => {
-    e.stopPropagation();
+  function closeRunner() {
     queue.length = 0;
     runnerSession = null;
     peekSaved = null;
     setNetPairs(null);
     clearPieceHighlights();
     setRunnerVisible(false);
+  }
+  $('runnerCloseBtn').addEventListener('click', e => {
+    e.stopPropagation();
+    closeRunner();
   });
 
   // 點擊狀態或公式：自動對齊至該待解狀態（若尚未處於該狀態），並啟動支援單步停頓的動態解法
@@ -2955,7 +2972,7 @@
               renderRunnerSteps();
             }
           } : undefined
-        })));
+        })), { fromRunner: true });
       }
       toast(`已擺出 ${title} 待解狀態，點「繼續下一步」即可逐步解開`);
       return;
@@ -3061,7 +3078,7 @@
 
   function applyCubeSolution(solution) {
     solverPending = false;
-    if (toFaceletString() !== pendingFacelet) {
+    if (processing || queue.length || toFaceletString() !== pendingFacelet) {
       toast('狀態已變動，已捨棄這次求解結果', 'err');
       return;
     }
